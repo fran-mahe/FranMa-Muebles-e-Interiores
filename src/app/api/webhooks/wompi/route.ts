@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { verifyEventChecksum, type WompiEvent } from "@/lib/wompi";
+import { notifyOrderPaid } from "@/services/notifications";
 import { applyTransaction } from "@/services/orders";
 
 export async function POST(req: Request) {
@@ -13,6 +14,7 @@ export async function POST(req: Request) {
 
   const result = await applyTransaction(event.data.transaction);
   if (!result.ok) console.warn("wompi_event_ignored", result.reason, event.data.transaction.reference);
+  if (result.ok && result.becamePaid) after(() => notifyOrderPaid(result.orderId));
 
   return NextResponse.json({ ok: true });
 }

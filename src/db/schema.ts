@@ -127,6 +127,11 @@ export const orders = pgTable(
     subtotal: integer("subtotal").notNull(),
     shippingCost: integer("shipping_cost").notNull(),
     total: integer("total").notNull(),
+    stockReserved: boolean("stock_reserved").default(true).notNull(),
+    carrier: text("carrier"),
+    trackingNumber: text("tracking_number"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    shippedAt: timestamp("shipped_at", { withTimezone: true }),
     ...timestamps
   },
   (t) => [index("orders_status_created_idx").on(t.status, t.createdAt)]

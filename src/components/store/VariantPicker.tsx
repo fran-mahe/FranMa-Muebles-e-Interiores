@@ -1,8 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { analytics } from "@/lib/analytics";
 import { formatCOP } from "@/lib/format";
+import { whatsappLink } from "@/lib/whatsapp";
 import { useCart } from "@/store/cart";
 
 type Variant = { id: string; name: string; price: number; stock: number };
@@ -20,10 +22,15 @@ export default function VariantPicker({ product, variants }: Props) {
   const [added, setAdded] = useState(false);
   const selected = variants.find((v) => v.id === selectedId);
 
+  useEffect(() => {
+    if (firstAvailable) analytics.viewItem({ id: firstAvailable.id, name: product.name, variant: firstAvailable.name, price: firstAvailable.price, quantity: 1 });
+  }, [firstAvailable, product.name]);
+
   if (!selected) return <p className="mt-6 text-muted">Producto sin variantes disponibles.</p>;
 
   const outOfStock = selected.stock <= 0;
   const showCompare = product.compareAtPrice && product.compareAtPrice > selected.price;
+  const waHref = whatsappLink(`Hola, me interesa ${product.name} (${selected.name}) de ${formatCOP(selected.price)}.`);
 
   const addToCart = (goToCart: boolean) => {
     add({
@@ -36,6 +43,7 @@ export default function VariantPicker({ product, variants }: Props) {
       quantity,
       maxStock: selected.stock
     });
+    analytics.addToCart({ id: selected.id, name: product.name, variant: selected.name, price: selected.price, quantity });
     if (goToCart) router.push("/carrito");
     else {
       setAdded(true);
@@ -88,6 +96,11 @@ export default function VariantPicker({ product, variants }: Props) {
       <button type="button" className="btn-primary mt-3 w-full" disabled={outOfStock} onClick={() => addToCart(true)}>
         Comprar ahora
       </button>
+      {waHref && (
+        <a href={waHref} target="_blank" rel="noopener noreferrer" className="mt-3 block text-center text-sm text-muted underline hover:text-ink">
+          ¿Dudas con la medida o el envío? Pregúntanos por WhatsApp
+        </a>
+      )}
     </div>
   );
 }

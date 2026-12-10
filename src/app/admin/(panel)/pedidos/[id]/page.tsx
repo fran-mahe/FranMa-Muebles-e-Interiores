@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { updateOrderStatusAction } from "@/app/admin/actions";
+import OrderStatusForm from "@/components/admin/OrderStatusForm";
 import StatusBadge from "@/components/admin/StatusBadge";
 import { db } from "@/db";
 import { orderStatus, orders } from "@/db/schema";
-import { formatCOP, formatDate, orderStatusLabel, paymentStatusLabel } from "@/lib/format";
+import { formatCOP, formatDate, paymentStatusLabel } from "@/lib/format";
 
 export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -71,15 +71,20 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
         <div className="space-y-6">
           <section className="rounded-2xl bg-white p-5 text-sm">
             <h2 className="font-semibold">Cambiar estado</h2>
-            <form action={updateOrderStatusAction} className="mt-3 flex gap-2">
-              <input type="hidden" name="id" value={order.id} />
-              <select name="status" defaultValue={order.status} className="input">
-                {orderStatus.enumValues.map((s) => (
-                  <option key={s} value={s}>{orderStatusLabel[s]}</option>
-                ))}
-              </select>
-              <button className="btn-primary px-4 py-2">Guardar</button>
-            </form>
+            <OrderStatusForm
+              id={order.id}
+              status={order.status}
+              statuses={orderStatus.enumValues}
+              carrier={order.carrier}
+              trackingNumber={order.trackingNumber}
+            />
+            {(order.paidAt || order.shippedAt) && (
+              <dl className="mt-4 space-y-1 border-t border-line pt-3 text-xs text-muted">
+                {order.paidAt && <div>Pagado: {formatDate(order.paidAt)}</div>}
+                {order.shippedAt && <div>Despachado: {formatDate(order.shippedAt)}</div>}
+                {order.trackingNumber && <div>Guía: {order.carrier} {order.trackingNumber}</div>}
+              </dl>
+            )}
           </section>
 
           <section className="space-y-1 rounded-2xl bg-white p-5 text-sm">

@@ -1,9 +1,18 @@
 import { NextResponse } from "next/server";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { checkoutSchema } from "@/lib/validations";
 import { buildCheckoutUrl } from "@/lib/wompi";
 import { CheckoutError, createOrder } from "@/services/orders";
 
 export async function POST(req: Request) {
+  const limit = rateLimit(`checkout:${clientIp(req.headers)}`, 10, 10 * 60_000);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Demasiados intentos. Espera unos minutos e intenta de nuevo." },
+      { status: 429, headers: { "Retry-After": String(Math.ceil(limit.retryAfterMs / 1000)) } }
+    );
+  }
+
   const body = await req.json().catch(() => null);
   const parsed = checkoutSchema.safeParse(body);
 

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { analytics } from "@/lib/analytics";
 import { formatCOP } from "@/lib/format";
 import { cartSubtotal, useCart } from "@/store/cart";
 
@@ -15,6 +16,10 @@ export default function CheckoutForm({ zones }: { zones: Zone[] }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    if (!mounted || items.length === 0) return;
+    analytics.beginCheckout(items.map((i) => ({ id: i.variantId, name: i.productName, variant: i.variantName, price: i.price, quantity: i.quantity })));
+  }, [mounted]);
 
   if (!mounted) return <div className="mt-8 h-64 animate-pulse rounded-2xl bg-cream" />;
   if (items.length === 0) {

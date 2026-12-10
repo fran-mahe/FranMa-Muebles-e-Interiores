@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { saveProductAction, type ActionState } from "@/app/admin/actions";
+import ImageManager from "./ImageManager";
 
 type Category = { id: string; name: string };
 type Product = {
@@ -67,8 +68,8 @@ export default function ProductForm({ categories, product }: { categories: Categ
         <input id="deliveryDays" name="deliveryDays" type="number" min={1} defaultValue={product?.deliveryDays ?? 5} className="input" required />
       </div>
       <div className="sm:col-span-2">
-        <label className="label" htmlFor="images">URLs de imágenes (una por línea, la primera es la principal)</label>
-        <textarea id="images" name="images" rows={3} defaultValue={product?.images.map((i) => i.url).join("\n")} className="input font-mono text-xs" />
+        <p className="label">Imágenes (la primera es la principal)</p>
+        <ImageManager name="images" initial={product?.images.map((i) => i.url) ?? []} />
       </div>
       <div className="flex gap-6 text-sm sm:col-span-2">
         <label className="flex items-center gap-2">

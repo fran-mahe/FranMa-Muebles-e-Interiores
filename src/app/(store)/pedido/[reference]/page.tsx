@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
+import { notifyOrderPaid } from "@/services/notifications";
 import ClearCart from "@/components/store/ClearCart";
+import TrackPurchase from "@/components/store/TrackPurchase";
 import { formatCOP, orderStatusLabel } from "@/lib/format";
 import { fetchTransaction } from "@/lib/wompi";
 import { applyTransaction, getOrderByReference } from "@/services/orders";
@@ -22,7 +25,8 @@ export default async function OrderPage({ params, searchParams }: Props) {
     const tx = await fetchTransaction(id).catch(() => null);
     if (tx && tx.reference === order.reference) {
       transactionStatus = tx.status;
-      await applyTransaction(tx);
+      const result = await applyTransaction(tx);
+      if (result.ok && result.becamePaid) after(() => notifyOrderPaid(result.orderId));
       order = (await getOrderByReference(reference))!;
     }
   }
@@ -33,6 +37,14 @@ export default async function OrderPage({ params, searchParams }: Props) {
   return (
     <div className="container-page max-w-3xl py-14">
       {paid && <ClearCart />}
+      {paid && (
+        <TrackPurchase
+          reference={order.reference}
+          total={order.total}
+          shipping={order.shippingCost}
+          items={order.items.map((i) => ({ id: i.sku, name: i.productName, variant: i.variantName, price: i.unitPrice, quantity: i.quantity }))}
+        />
+      )}
       <div className="rounded-3xl bg-cream p-8 text-center sm:p-12">
         <p className="text-sm uppercase tracking-widest text-muted">Pedido {order.reference}</p>
         <h1 className="mt-3 text-3xl font-semibold tracking-tight">

@@ -43,6 +43,22 @@ export const productSchema = z.object({
   images: z.array(z.string().url()).max(10)
 });
 
+export const categorySchema = z.object({
+  name: z.string().trim().min(2, "Nombre muy corto"),
+  slug: z.string().trim().optional(),
+  description: z.string().trim().max(300).optional(),
+  imageUrl: z.string().url("URL de imagen inválida").optional(),
+  position: z.coerce.number().int().min(0).max(999)
+});
+
+export const shippingZoneSchema = z.object({
+  city: z.string().trim().min(2, "Ciudad inválida"),
+  department: z.string().trim().min(2, "Departamento inválido"),
+  price: z.coerce.number().int().min(0, "Tarifa inválida"),
+  estimatedDays: z.coerce.number().int().min(1).max(60),
+  active: z.boolean()
+});
+
 export const variantSchema = z.object({
   sku: z.string().trim().min(3).toUpperCase(),
   name: z.string().trim().min(2),

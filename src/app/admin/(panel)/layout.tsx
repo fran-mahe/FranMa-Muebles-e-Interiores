@@ -8,7 +8,9 @@ export const metadata = { robots: { index: false } };
 const nav = [
   { href: "/admin", label: "Resumen" },
   { href: "/admin/pedidos", label: "Pedidos" },
-  { href: "/admin/productos", label: "Productos" }
+  { href: "/admin/productos", label: "Productos" },
+  { href: "/admin/categorias", label: "Categorías" },
+  { href: "/admin/envios", label: "Zonas de envío" }
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {

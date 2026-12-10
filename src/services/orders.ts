@@ -1,17 +1,45 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { TransactionRollbackError } from "drizzle-orm/errors";
 import { randomBytes } from "node:crypto";
 import { db } from "@/db";
-import { customers, orderItems, orders, payments, productVariants, shippingZones } from "@/db/schema";
+import { customers, orderItems, orders, payments, productVariants, shippingZones, type OrderStatus } from "@/db/schema";
 import type { CheckoutInput } from "@/lib/validations";
 import type { WompiTransaction } from "@/lib/wompi";
 
 export class CheckoutError extends Error {}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export const PENDING_ORDER_TTL_MINUTES = 60;
 
 const newReference = () => {
   const d = new Date();
   const date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
   return `CD-${date}-${randomBytes(3).toString("hex").toUpperCase()}`;
 };
+
+async function reserveStock(tx: Tx, orderId: string) {
+  const items = await tx.query.orderItems.findMany({ where: eq(orderItems.orderId, orderId) });
+  for (const item of items) {
+    const updated = await tx
+      .update(productVariants)
+      .set({ stock: sql`${productVariants.stock} - ${item.quantity}` })
+      .where(and(eq(productVariants.id, item.variantId), sql`${productVariants.stock} >= ${item.quantity}`))
+      .returning({ id: productVariants.id });
+    if (updated.length === 0) return false;
+  }
+  return true;
+}
+
+async function releaseStock(tx: Tx, orderId: string) {
+  const items = await tx.query.orderItems.findMany({ where: eq(orderItems.orderId, orderId) });
+  for (const item of items) {
+    await tx
+      .update(productVariants)
+      .set({ stock: sql`${productVariants.stock} + ${item.quantity}` })
+      .where(eq(productVariants.id, item.variantId));
+  }
+}
 
 export async function createOrder(input: CheckoutInput) {
   const quantities = new Map<string, number>();
@@ -82,18 +110,31 @@ export async function createOrder(input: CheckoutInput) {
       }))
     );
 
+    if (!(await reserveStock(tx, order.id))) {
+      tx.rollback();
+    }
+
     return { order, customer };
+  }).catch((error) => {
+    if (error instanceof TransactionRollbackError) {
+      throw new CheckoutError("Otro cliente acaba de comprar las últimas unidades. Revisa tu carrito.");
+    }
+    throw error;
   });
 }
 
-export async function applyTransaction(transaction: WompiTransaction) {
+export type ApplyResult =
+  | { ok: false; reason: "order_not_found" | "amount_mismatch" }
+  | { ok: true; becamePaid: boolean; orderId: string };
+
+export async function applyTransaction(transaction: WompiTransaction): Promise<ApplyResult> {
   const order = await db.query.orders.findFirst({ where: eq(orders.reference, transaction.reference) });
-  if (!order) return { ok: false as const, reason: "order_not_found" };
+  if (!order) return { ok: false, reason: "order_not_found" };
   if (transaction.currency !== "COP" || transaction.amount_in_cents !== order.total * 100) {
-    return { ok: false as const, reason: "amount_mismatch" };
+    return { ok: false, reason: "amount_mismatch" };
   }
 
-  await db.transaction(async (tx) => {
+  const becamePaid = await db.transaction(async (tx) => {
     await tx
       .insert(payments)
       .values({
@@ -109,26 +150,86 @@ export async function applyTransaction(transaction: WompiTransaction) {
         set: { status: transaction.status, raw: transaction }
       });
 
-    if (transaction.status !== "APPROVED") return;
+    if (transaction.status !== "APPROVED") return false;
 
-    const updated = await tx
-      .update(orders)
-      .set({ status: "PAID" })
-      .where(and(eq(orders.id, order.id), eq(orders.status, "PENDING")))
-      .returning({ id: orders.id });
+    const [current] = await tx
+      .select({ status: orders.status, stockReserved: orders.stockReserved })
+      .from(orders)
+      .where(eq(orders.id, order.id))
+      .for("update");
 
-    if (updated.length === 0) return;
+    if (current.status !== "PENDING" && current.status !== "CANCELLED") return false;
 
-    const items = await tx.query.orderItems.findMany({ where: eq(orderItems.orderId, order.id) });
-    for (const item of items) {
-      await tx
-        .update(productVariants)
-        .set({ stock: sql`greatest(${productVariants.stock} - ${item.quantity}, 0)` })
-        .where(eq(productVariants.id, item.variantId));
+    if (!current.stockReserved) {
+      const items = await tx.query.orderItems.findMany({ where: eq(orderItems.orderId, order.id) });
+      for (const item of items) {
+        await tx
+          .update(productVariants)
+          .set({ stock: sql`greatest(${productVariants.stock} - ${item.quantity}, 0)` })
+          .where(eq(productVariants.id, item.variantId));
+      }
     }
+
+    await tx.update(orders).set({ status: "PAID", paidAt: new Date(), stockReserved: true }).where(eq(orders.id, order.id));
+    return true;
   });
 
-  return { ok: true as const };
+  return { ok: true, becamePaid, orderId: order.id };
+}
+
+export type StatusChange = { previous: OrderStatus; next: OrderStatus } | null;
+
+export async function changeOrderStatus(
+  orderId: string,
+  next: OrderStatus,
+  shipping?: { carrier?: string | null; trackingNumber?: string | null }
+): Promise<StatusChange> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
+    if (!current) return null;
+
+    const patch: Partial<typeof orders.$inferInsert> = {};
+    if (shipping) {
+      patch.carrier = shipping.carrier || null;
+      patch.trackingNumber = shipping.trackingNumber || null;
+    }
+
+    if (current.status !== next) {
+      patch.status = next;
+      if (next === "CANCELLED" && current.stockReserved) {
+        await releaseStock(tx, orderId);
+        patch.stockReserved = false;
+      }
+      if (next !== "CANCELLED" && !current.stockReserved) {
+        if (!(await reserveStock(tx, orderId))) throw new Error("Stock insuficiente para reactivar el pedido");
+        patch.stockReserved = true;
+      }
+      if (next === "PAID" && !current.paidAt) patch.paidAt = new Date();
+      if (next === "SHIPPED" && !current.shippedAt) patch.shippedAt = new Date();
+    }
+
+    if (Object.keys(patch).length) await tx.update(orders).set(patch).where(eq(orders.id, orderId));
+    return current.status !== next ? { previous: current.status, next } : null;
+  });
+}
+
+export async function expirePendingOrders(now = new Date()) {
+  const cutoff = new Date(now.getTime() - PENDING_ORDER_TTL_MINUTES * 60_000);
+  const stale = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.status, "PENDING"), lt(orders.createdAt, cutoff)));
+
+  let expired = 0;
+  for (const { id } of stale) {
+    const approved = await db.query.payments.findFirst({
+      where: and(eq(payments.orderId, id), eq(payments.status, "APPROVED"))
+    });
+    if (approved) continue;
+    const change = await changeOrderStatus(id, "CANCELLED");
+    if (change) expired++;
+  }
+  return { checked: stale.length, expired };
 }
 
 export async function getOrderByReference(reference: string) {
@@ -137,3 +238,12 @@ export async function getOrderByReference(reference: string) {
     with: { items: true, shippingZone: true, customer: true }
   });
 }
+
+export async function getOrderForEmail(orderId: string) {
+  return db.query.orders.findFirst({
+    where: eq(orders.id, orderId),
+    with: { items: true, shippingZone: true, customer: true }
+  });
+}
+
+export type OrderWithDetails = NonNullable<Awaited<ReturnType<typeof getOrderForEmail>>>;

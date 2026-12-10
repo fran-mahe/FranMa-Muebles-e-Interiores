@@ -8,7 +8,8 @@ const pool =
   globalForDb.pool ??
   new Pool({
     connectionString: process.env.DATABASE_URL,
-    max: 10
+    max: Number(process.env.DB_POOL_MAX ?? 10),
+    idleTimeoutMillis: 10_000
   });
 
 if (process.env.NODE_ENV !== "production") globalForDb.pool = pool;
